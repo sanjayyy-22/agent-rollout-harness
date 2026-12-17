@@ -1,0 +1,51 @@
+"""Command line interface. argparse for now; the same commands move to Typer later."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from typing import Sequence
+
+from .models import to_jsonable
+from .scenarios import SCENARIOS, format_summary, run_scenario, summarize
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="rollout", description="Agent rollout harness")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sim = sub.add_parser("simulate", help="run a scripted scenario from a seed")
+    sim.add_argument("--scenario", default="baseline", choices=sorted(SCENARIOS))
+    sim.add_argument("--seed", type=int, default=1)
+    sim.add_argument("--n", type=int, default=None, help="number of cases (default: scenario's own)")
+    sim.add_argument("--jsonl", action="store_true",
+                     help="print one JSON record per case instead of the summary")
+
+    sub.add_parser("scenarios", help="list available scenarios")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _build_parser().parse_args(argv)
+
+    if args.command == "scenarios":
+        for s in SCENARIOS.values():
+            print(f"{s.name:18} {s.description}")
+        return 0
+
+    if args.n is not None and args.n <= 0:
+        print("error: --n must be positive", file=sys.stderr)
+        return 2
+
+    records = run_scenario(args.scenario, args.seed, args.n)
+    if args.jsonl:
+        for labeled, human in records:
+            print(json.dumps({"labeled_case": to_jsonable(labeled), "human": to_jsonable(human)},
+                             sort_keys=True))
+    else:
+        print(format_summary(args.scenario, args.seed, summarize(records)))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

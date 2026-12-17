@@ -1,0 +1,2 @@
+[console_scripts]
+rollout = rollout.cli:main

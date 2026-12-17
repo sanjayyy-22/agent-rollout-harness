@@ -1,0 +1,20 @@
+[project]
+name = "rollout-harness"
+version = "0.1.0"
+description = "Shadow-mode agent rollout harness: staged promotion, statistical gates, automatic rollback"
+requires-python = ">=3.11"
+dependencies = []  # R1 is stdlib-only; pydantic and typer arrive with the layers that need them
+
+[project.scripts]
+rollout = "rollout.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
