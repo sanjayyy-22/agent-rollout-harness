@@ -12,6 +12,8 @@ from .drift import DriftingAgent
 from .generator import CaseGenerator
 from .humans import SimulatedHuman
 from .models import to_jsonable
+from .montecarlo import (DRIFT_KINDS, detection_experiment, format_evaluation,
+                         promotion_experiment)
 from .report import format_run
 from .runner import run_rollout
 from .scenarios import SCENARIOS, format_summary, run_scenario, summarize
@@ -46,6 +48,14 @@ def _build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--degrade-at", type=int, default=1000,
                     help="for --agent degrading: case after which quality silently drops")
     rn.add_argument("--audit", default=None, help="write every transition to this JSONL file")
+
+    ev = sub.add_parser("evaluate", help="Monte Carlo: gate false-promotion rates and detection delay")
+    ev.add_argument("--rollouts", type=int, default=2000, help="rollouts per cell for the gate comparison")
+    ev.add_argument("--horizon", type=int, default=1500, help="cases per rollout for the gate comparison")
+    ev.add_argument("--detect-rollouts", type=int, default=100, help="rollouts per drift kind")
+    ev.add_argument("--degrade-at", type=int, default=1500)
+    ev.add_argument("--follow-up", type=int, default=600, help="cases observed after the degradation")
+    ev.add_argument("--seed", type=int, default=1)
     return parser
 
 
@@ -57,9 +67,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"{s.name:18} {s.description}")
         return 0
 
-    if args.n is not None and args.n <= 0:
+    if getattr(args, "n", None) is not None and args.n <= 0:
         print("error: --n must be positive", file=sys.stderr)
         return 2
+
+    if args.command == "evaluate":
+        if min(args.rollouts, args.horizon, args.detect_rollouts, args.follow_up) <= 0 \
+                or args.degrade_at < 0:
+            print("error: --rollouts, --horizon, --detect-rollouts and --follow-up must be positive "
+                  "and --degrade-at non-negative", file=sys.stderr)
+            return 2
+        promotions = promotion_experiment(rollouts=args.rollouts, horizon=args.horizon, seed=args.seed)
+        detections = [detection_experiment(kind, args.detect_rollouts, args.seed, args.degrade_at,
+                                           args.follow_up) for kind in DRIFT_KINDS]
+        print(format_evaluation(promotions, detections, horizon=args.horizon,
+                                degrade_at=args.degrade_at, follow_up=args.follow_up))
+        return 0
 
     if args.command == "shadow":
         scenario = SCENARIOS[args.scenario]

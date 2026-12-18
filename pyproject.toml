@@ -3,7 +3,7 @@ name = "rollout-harness"
 version = "0.1.0"
 description = "Shadow-mode agent rollout harness: staged promotion, statistical gates, automatic rollback"
 requires-python = ">=3.11"
-dependencies = []  # R1 is stdlib-only; pydantic and typer arrive with the layers that need them
+dependencies = ["numpy>=1.26"]  # Monte Carlo evaluation; pydantic and typer arrive later
 
 [project.scripts]
 rollout = "rollout.cli:main"

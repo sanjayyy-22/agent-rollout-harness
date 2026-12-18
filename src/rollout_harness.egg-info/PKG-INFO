@@ -4,4 +4,5 @@ Version: 0.1.0
 Summary: Shadow-mode agent rollout harness: staged promotion, statistical gates, automatic rollback
 Requires-Python: >=3.11
 License-File: LICENSE
+Requires-Dist: numpy>=1.26
 Dynamic: license-file
