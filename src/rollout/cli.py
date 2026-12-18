@@ -3,11 +3,17 @@ from __future__ import annotations
 
 import argparse
 import json
+import sqlite3
 import sys
 from typing import Sequence
 
+from .agent import RuleBasedAgent
+from .generator import CaseGenerator
+from .humans import SimulatedHuman
 from .models import to_jsonable
 from .scenarios import SCENARIOS, format_summary, run_scenario, summarize
+from .shadow import run_shadow
+from .storage import Store
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -22,6 +28,12 @@ def _build_parser() -> argparse.ArgumentParser:
                      help="print one JSON record per case instead of the summary")
 
     sub.add_parser("scenarios", help="list available scenarios")
+
+    sh = sub.add_parser("shadow", help="run the agent in shadow mode and log to SQLite")
+    sh.add_argument("--db", default="rollout.db")
+    sh.add_argument("--scenario", default="baseline", choices=sorted(SCENARIOS))
+    sh.add_argument("--seed", type=int, default=1)
+    sh.add_argument("--n", type=int, default=None, help="number of cases (default: scenario's own)")
     return parser
 
 
@@ -36,6 +48,22 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.n is not None and args.n <= 0:
         print("error: --n must be positive", file=sys.stderr)
         return 2
+
+    if args.command == "shadow":
+        scenario = SCENARIOS[args.scenario]
+        n = args.n if args.n is not None else scenario.n
+        with Store(args.db) as store:
+            try:
+                run_shadow(store, RuleBasedAgent(),
+                           SimulatedHuman("human-1", args.seed, scenario.human),
+                           CaseGenerator(args.seed, scenario.generator), n)
+            except sqlite3.IntegrityError:
+                print(f"error: {args.db} already contains these cases; use a new --db or --seed",
+                      file=sys.stderr)
+                return 2
+            counts = store.counts()
+        print(f"logged to {args.db}: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+        return 0
 
     records = run_scenario(args.scenario, args.seed, args.n)
     if args.jsonl:
