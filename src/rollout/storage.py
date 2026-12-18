@@ -190,5 +190,23 @@ class Store:
                      agent_call=_call_from_json(r[4]), human_call=_call_from_json(r[5]))
                 for r in self.conn.execute(sql, params)]
 
+    def proposals_with_cases(self, agent_version: str, *,
+                             workflow_id: str | None = None) -> list[tuple[Case, Proposal]]:
+        """Every proposal by this agent version with its case, in arrival order."""
+        sql = ("SELECT c.payload, p.case_id, p.agent_version, p.decision, p.tool_call,"
+               " p.confidence, p.latency_ms, p.cost_usd"
+               " FROM cases c JOIN proposals p ON p.case_id = c.case_id"
+               " WHERE p.agent_version = ?")
+        params: list = [agent_version]
+        if workflow_id is not None:
+            sql += " AND c.workflow_id = ?"
+            params.append(workflow_id)
+        sql += " ORDER BY c.seq"
+        return [(_case_from_json(r[0]),
+                 Proposal(case_id=r[1], agent_version=r[2], decision=Decision(r[3]),
+                          tool_call=_call_from_json(r[4]), confidence=r[5],
+                          latency_ms=r[6], cost_usd=r[7]))
+                for r in self.conn.execute(sql, params)]
+
     def counts(self) -> dict[str, int]:
         return {t: self.conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in _TABLES}

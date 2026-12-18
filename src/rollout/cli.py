@@ -7,10 +7,13 @@ import sqlite3
 import sys
 from typing import Sequence
 
-from .agent import RuleBasedAgent
+from .agent import AgentConfig, RuleBasedAgent
+from .drift import DriftingAgent
 from .generator import CaseGenerator
 from .humans import SimulatedHuman
 from .models import to_jsonable
+from .report import format_run
+from .runner import run_rollout
 from .scenarios import SCENARIOS, format_summary, run_scenario, summarize
 from .shadow import run_shadow
 from .storage import Store
@@ -34,6 +37,15 @@ def _build_parser() -> argparse.ArgumentParser:
     sh.add_argument("--scenario", default="baseline", choices=sorted(SCENARIOS))
     sh.add_argument("--seed", type=int, default=1)
     sh.add_argument("--n", type=int, default=None, help="number of cases (default: scenario's own)")
+
+    rn = sub.add_parser("run", help="stream cases through the stage controller and show promotions")
+    rn.add_argument("--scenario", default="baseline", choices=sorted(SCENARIOS))
+    rn.add_argument("--seed", type=int, default=1)
+    rn.add_argument("--n", type=int, default=2000, help="number of cases to stream")
+    rn.add_argument("--agent", default="healthy", choices=("healthy", "degrading"))
+    rn.add_argument("--degrade-at", type=int, default=1000,
+                    help="for --agent degrading: case after which quality silently drops")
+    rn.add_argument("--audit", default=None, help="write every transition to this JSONL file")
     return parser
 
 
@@ -63,6 +75,25 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             counts = store.counts()
         print(f"logged to {args.db}: " + ", ".join(f"{k} {v}" for k, v in counts.items()))
+        return 0
+
+    if args.command == "run":
+        if args.degrade_at < 0:
+            print("error: --degrade-at must be >= 0", file=sys.stderr)
+            return 2
+        if args.agent == "degrading":
+            agent = DriftingAgent(RuleBasedAgent(),
+                                  RuleBasedAgent(AgentConfig(error_rate=0.25, seed=args.seed)),
+                                  args.degrade_at)
+            label = f"degrading (silently worse after case {args.degrade_at})"
+        else:
+            agent, label = RuleBasedAgent(), "healthy"
+        controller = run_rollout(SCENARIOS[args.scenario], args.seed, args.n, agent)
+        print(format_run(args.scenario, args.seed, args.n, label, controller))
+        if args.audit:
+            with open(args.audit, "w", encoding="utf-8") as fh:
+                for t in controller.transitions:
+                    fh.write(json.dumps(to_jsonable(t), sort_keys=True) + "\n")
         return 0
 
     records = run_scenario(args.scenario, args.seed, args.n)
