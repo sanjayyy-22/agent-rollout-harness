@@ -8,6 +8,7 @@ import sys
 from typing import Sequence
 
 from .agent import AgentConfig, RuleBasedAgent
+from .copilot import CopilotConfig, ReviewerConfig
 from .drift import DriftingAgent
 from .generator import CaseGenerator
 from .humans import SimulatedHuman
@@ -48,6 +49,12 @@ def _build_parser() -> argparse.ArgumentParser:
     rn.add_argument("--degrade-at", type=int, default=1000,
                     help="for --agent degrading: case after which quality silently drops")
     rn.add_argument("--audit", default=None, help="write every transition to this JSONL file")
+    rn.add_argument("--copilot", action="store_true",
+                    help="send promoted tiers through simulated Co-Pilot review with seeded bad drafts")
+    rn.add_argument("--reviewer-vigilance", type=float, default=0.95,
+                    help="with --copilot: chance the reviewer really checks a draft (1.0 = always)")
+    rn.add_argument("--seed-rate", type=float, default=0.10,
+                    help="with --copilot: share of Co-Pilot cases replaced by a seeded bad draft")
 
     ev = sub.add_parser("evaluate", help="Monte Carlo: gate false-promotion rates and detection delay")
     ev.add_argument("--rollouts", type=int, default=2000, help="rollouts per cell for the gate comparison")
@@ -111,7 +118,17 @@ def main(argv: Sequence[str] | None = None) -> int:
             label = f"degrading (silently worse after case {args.degrade_at})"
         else:
             agent, label = RuleBasedAgent(), "healthy"
-        controller = run_rollout(SCENARIOS[args.scenario], args.seed, args.n, agent)
+        copilot = None
+        if args.copilot:
+            try:
+                copilot = CopilotConfig(seed_rate=args.seed_rate,
+                                        reviewer=ReviewerConfig(vigilance=args.reviewer_vigilance))
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            label += (f"; co-pilot reviewer vigilance {args.reviewer_vigilance:g}, "
+                      f"{args.seed_rate:.0%} seeded drafts")
+        controller = run_rollout(SCENARIOS[args.scenario], args.seed, args.n, agent, copilot=copilot)
         print(format_run(args.scenario, args.seed, args.n, label, controller))
         if args.audit:
             with open(args.audit, "w", encoding="utf-8") as fh:
