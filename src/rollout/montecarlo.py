@@ -8,9 +8,10 @@ Two questions, answered by running many seeded rollouts where the truth is known
      naive            point estimate >= bar after 50 cases, checked after every case
      wilson-peek      the real gate's maths, but looked at after every case
      wilson-planned   the real gate: looked at every 50 cases
+     sprt             Wald's sequential test (accept p >= 80% vs reject p <= 70%), optional
    Streams are Bernoulli(p), so the true rate is exact and the gate is isolated from the
    case simulator. The fast vectorised evaluator is cross-checked against the real
-   StageController in the tests.
+   StageController (and the SPRT against the one-case-at-a-time test) in the tests.
 
 2. Detection delay.  The agent silently degrades at case D. How many cases pass before
    the real controller demotes it, and does it ever raise a false alarm on a healthy one?
@@ -27,6 +28,7 @@ from .drift import DriftingAgent
 from .models import RiskTier
 from .runner import run_rollout
 from .scenarios import SCENARIOS, Scenario
+from .sprt import SprtConfig
 from .stats import Z_95, wilson_interval
 
 
@@ -51,6 +53,7 @@ NAIVE = GateRule("naive", "point", 50, 0.75, 1)
 WILSON_PEEK = GateRule("wilson-peek", "wilson_lower", 200, 0.75, 1, 300)
 WILSON_PLANNED = GateRule("wilson-planned", "wilson_lower", 200, 0.75, 50, 300)
 DEFAULT_RULES = (NAIVE, WILSON_PEEK, WILSON_PLANNED)
+DEFAULT_SPRT = SprtConfig()
 
 
 def wilson_lower_vec(k: np.ndarray, n: np.ndarray, z: float = Z_95) -> np.ndarray:
@@ -77,6 +80,24 @@ def first_promotion(outcomes: np.ndarray, rule: GateRule) -> np.ndarray:
     return np.where(hit, ok.argmax(axis=1) + 1, 0)
 
 
+def sprt_crossings(outcomes: np.ndarray, cfg: SprtConfig) -> tuple[np.ndarray, np.ndarray]:
+    """First case index (1-based, 0 = never) at which each rollout's log-likelihood ratio
+    crosses the accept boundary and the reject boundary."""
+    llr = np.cumsum(np.where(outcomes, cfg.success_step, cfg.failure_step), axis=1)
+
+    def first(mask: np.ndarray) -> np.ndarray:
+        return np.where(mask.any(axis=1), mask.argmax(axis=1) + 1, 0)
+
+    return first(llr >= cfg.accept_bound), first(llr <= cfg.reject_bound)
+
+
+def first_sprt_promotion(outcomes: np.ndarray, cfg: SprtConfig) -> np.ndarray:
+    """Per rollout: the case at which the SPRT accepts (promotes), or 0. A rollout whose
+    ratio reaches the reject boundary first is over: no promotion."""
+    accept, reject = sprt_crossings(outcomes, cfg)
+    return np.where((accept > 0) & ((reject == 0) | (accept < reject)), accept, 0)
+
+
 @dataclass(frozen=True)
 class PromotionResult:
     rule: str
@@ -97,11 +118,12 @@ class PromotionResult:
 def promotion_experiment(rules: tuple[GateRule, ...] = DEFAULT_RULES,
                          p_values: tuple[float, ...] = (0.65, 0.70, 0.75, 0.80, 0.85, 0.90),
                          rollouts: int = 2000, horizon: int = 1500, seed: int = 1,
-                         chunk: int = 500) -> list[PromotionResult]:
+                         chunk: int = 500, sprt: SprtConfig | None = None) -> list[PromotionResult]:
+    names = [r.name for r in rules] + (["sprt"] if sprt is not None else [])
     results: list[PromotionResult] = []
     for p in p_values:
         rng = np.random.default_rng([seed, int(round(p * 1000))])
-        firsts: dict[str, list[np.ndarray]] = {r.name: [] for r in rules}
+        firsts: dict[str, list[np.ndarray]] = {name: [] for name in names}
         remaining = rollouts
         while remaining > 0:
             m = min(chunk, remaining)
@@ -109,11 +131,13 @@ def promotion_experiment(rules: tuple[GateRule, ...] = DEFAULT_RULES,
             outcomes = rng.random((m, horizon)) < p          # same streams for every rule
             for r in rules:
                 firsts[r.name].append(first_promotion(outcomes, r))
-        for r in rules:
-            f = np.concatenate(firsts[r.name])
+            if sprt is not None:
+                firsts["sprt"].append(first_sprt_promotion(outcomes, sprt))
+        for name in names:
+            f = np.concatenate(firsts[name])
             promoted = f > 0
             med = float(np.median(f[promoted])) if promoted.any() else None
-            results.append(PromotionResult(r.name, p, rollouts, int(promoted.sum()), med))
+            results.append(PromotionResult(name, p, rollouts, int(promoted.sum()), med))
     return results
 
 

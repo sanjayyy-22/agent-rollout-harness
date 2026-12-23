@@ -14,7 +14,7 @@ from .drift import DriftingAgent
 from .generator import CaseGenerator
 from .humans import SimulatedHuman
 from .models import to_jsonable
-from .montecarlo import (DRIFT_KINDS, detection_experiment, format_evaluation,
+from .montecarlo import (DEFAULT_SPRT, DRIFT_KINDS, detection_experiment, format_evaluation,
                          promotion_experiment)
 from .report import format_executor, format_run
 from .runner import run_rollout
@@ -89,7 +89,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print("error: --rollouts, --horizon, --detect-rollouts and --follow-up must be positive "
                   "and --degrade-at non-negative", file=sys.stderr)
             return 2
-        promotions = promotion_experiment(rollouts=args.rollouts, horizon=args.horizon, seed=args.seed)
+        promotions = promotion_experiment(rollouts=args.rollouts, horizon=args.horizon, seed=args.seed,
+                                          sprt=DEFAULT_SPRT)
         detections = [detection_experiment(kind, args.detect_rollouts, args.seed, args.degrade_at,
                                            args.follow_up) for kind in DRIFT_KINDS]
         print(format_evaluation(promotions, detections, horizon=args.horizon,

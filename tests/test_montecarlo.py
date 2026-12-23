@@ -7,7 +7,7 @@ import pytest
 from rollout.cli import main
 from rollout.controller import GateConfig, Observation, Stage, StageController, Transition
 from rollout.models import RiskTier
-from rollout.montecarlo import (DEFAULT_RULES, NAIVE, WILSON_PEEK, WILSON_PLANNED, GateRule,
+from rollout.montecarlo import (DEFAULT_RULES, DEFAULT_SPRT, NAIVE, WILSON_PEEK, WILSON_PLANNED, GateRule,
                                 detection_experiment, first_promotion, format_evaluation,
                                 make_agent, promotion_experiment, stages_at, wilson_lower_vec)
 from rollout.stats import wilson_interval
@@ -149,3 +149,12 @@ def test_cli_evaluate_runs_end_to_end_with_small_settings():
 def test_cli_evaluate_rejects_non_positive_settings():
     code, _, err = run_cli("evaluate", "--rollouts", "0")
     assert code == 2 and "must be positive" in err
+
+def test_sprt_column_is_optional_and_tells_the_expected_story():
+    plain = promotion_experiment(p_values=(0.7,), rollouts=100, horizon=500)
+    assert {r.rule for r in plain} == {"naive", "wilson-peek", "wilson-planned"}
+    res = {(r.rule, r.p_true): r for r in promotion_experiment(
+        p_values=(0.70, 0.85), rollouts=800, horizon=1000, seed=2, sprt=DEFAULT_SPRT)}
+    assert res[("sprt", 0.70)].rate < 0.08                              # near its alpha = 5%
+    assert res[("sprt", 0.85)].rate > 0.97
+    assert res[("sprt", 0.85)].median_index < res[("wilson-planned", 0.85)].median_index
