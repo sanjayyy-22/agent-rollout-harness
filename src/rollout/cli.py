@@ -8,6 +8,7 @@ import sys
 from typing import Sequence
 
 from .agent import AgentConfig, RuleBasedAgent
+from .canary import ActionExecutor, CanaryConfig
 from .copilot import CopilotConfig, ReviewerConfig
 from .drift import DriftingAgent
 from .generator import CaseGenerator
@@ -15,7 +16,7 @@ from .humans import SimulatedHuman
 from .models import to_jsonable
 from .montecarlo import (DRIFT_KINDS, detection_experiment, format_evaluation,
                          promotion_experiment)
-from .report import format_run
+from .report import format_executor, format_run
 from .runner import run_rollout
 from .scenarios import SCENARIOS, format_summary, run_scenario, summarize
 from .shadow import run_shadow
@@ -55,6 +56,10 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="with --copilot: chance the reviewer really checks a draft (1.0 = always)")
     rn.add_argument("--seed-rate", type=float, default=0.10,
                     help="with --copilot: share of Co-Pilot cases replaced by a seeded bad draft")
+    rn.add_argument("--canary", action="store_true",
+                    help="let Canary/Autonomous tiers act through the executor (implies --copilot)")
+    rn.add_argument("--canary-share", type=float, default=0.10,
+                    help="with --canary: share of eligible cases the agent handles in Canary")
 
     ev = sub.add_parser("evaluate", help="Monte Carlo: gate false-promotion rates and detection delay")
     ev.add_argument("--rollouts", type=int, default=2000, help="rollouts per cell for the gate comparison")
@@ -128,8 +133,23 @@ def main(argv: Sequence[str] | None = None) -> int:
                 return 2
             label += (f"; co-pilot reviewer vigilance {args.reviewer_vigilance:g}, "
                       f"{args.seed_rate:.0%} seeded drafts")
-        controller = run_rollout(SCENARIOS[args.scenario], args.seed, args.n, agent, copilot=copilot)
+        canary = executor = None
+        if args.canary:
+            try:
+                canary = CanaryConfig(traffic_share=args.canary_share)
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 2
+            executor = ActionExecutor(canary.executor)
+            if copilot is None:
+                copilot = CopilotConfig()
+                label += "; co-pilot reviewer vigilance 0.95, 10% seeded drafts"
+            label += f"; canary traffic {args.canary_share:.0%}"
+        controller = run_rollout(SCENARIOS[args.scenario], args.seed, args.n, agent, copilot=copilot,
+                                 canary=canary, executor=executor)
         print(format_run(args.scenario, args.seed, args.n, label, controller))
+        if executor is not None:
+            print("\n" + format_executor(executor))
         if args.audit:
             with open(args.audit, "w", encoding="utf-8") as fh:
                 for t in controller.transitions:

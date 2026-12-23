@@ -105,10 +105,13 @@ def test_statistical_demotion_also_applies_in_canary():
     assert (tr.index, tr.from_stage, tr.to_stage) == (550, Stage.CANARY, Stage.SHADOW)
 
 
-def test_canary_reports_that_nothing_lies_beyond_it_yet():
+def test_canary_now_needs_agent_holdback_and_audit_evidence():
     r = Reviews()
     r.seeded(caught=25), r.genuine(125)
-    assert any("no gate defined beyond canary" in b for b in r.c.status(T0).blockers)
+    blockers = r.c.status(T0).blockers
+    assert any("needs >= 60 agent-handled cases (have 0)" in b for b in blockers)
+    assert any("needs >= 60 holdback cases (have 0)" in b for b in blockers)
+    assert any("needs >= 60 audited cases (have 0)" in b for b in blockers)
 
 
 def test_new_gate_settings_are_validated():

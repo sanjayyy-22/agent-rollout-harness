@@ -24,6 +24,20 @@ def format_run(scenario: str, seed: int, n: int, agent_label: str, controller: S
             unedited = f"{100 * s.unedited / s.reviewed:.1f}%" if s.reviewed else "n/a"
             lines.append(f"         co-pilot review: {s.reviewed} drafts, {unedited} approved without edit, "
                          f"mean edit {edit}; caught {s.caught}/{s.seeded} seeded bad drafts")
+        if s.agent_n or s.holdback_n:
+            ag = f"{100 * s.agent_bad / s.agent_n:.1f}%" if s.agent_n else "n/a"
+            ho = f"{100 * s.holdback_bad / s.holdback_n:.1f}%" if s.holdback_n else "n/a"
+            p95 = "n/a" if s.p95_latency_ms is None else f"{s.p95_latency_ms:.0f} ms"
+            lines.append(f"         canary: agent handled {s.agent_n}, holdback {s.holdback_n}; audits "
+                         f"{s.audit_errors}/{s.audited} found an error; bad outcomes agent {ag} vs "
+                         f"holdback {ho}; p95 latency {p95}")
         for blocker in s.blockers:
             lines.append(f"         blocked: {blocker}")
     return "\n".join(lines)
+
+
+def format_executor(executor) -> str:
+    refused = ", ".join(f"{k} {v}" for k, v in sorted(executor.refusals.items())) or "none"
+    total = sum(executor.executed.values())
+    return (f"executor: {len(executor.executed)} refunds executed (${total / 100:,.2f}); "
+            f"refused: {refused}")
