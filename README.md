@@ -68,6 +68,11 @@ rollout run --seed 1 --n 3000 --copilot --reviewer-vigilance 0.5   # a rubber-st
 rollout run --seed 1 --n 8000 --canary                        # full lifecycle to Autonomous
 rollout run --seed 1 --n 7000 --canary --agent degrading --degrade-at 6000   # live degradation caught
 rollout evaluate --seed 1                                     # Monte Carlo results (about 30 s)
+rollout run --seed 1 --n 3000 --copilot --db audit.db     # save the run
+rollout transitions --db audit.db                         # numbered promotions and demotions
+rollout replay --db audit.db 2                            # re-run and prove transition #2 reproduces
+rollout explain --db audit.db --tier 0                    # why is this tier stuck, and what is needed?
+rollout run --seed 1 --n 1500 --copilot --kill-at 1000    # manual kill switch
 ```
 
 Everything is deterministic from a seed (see "Why seeds" below).
@@ -184,7 +189,7 @@ through the same pipeline.
 - [x] Monte Carlo evaluation of false-promotion rate and detection delay
 - [x] Sequential test (SPRT) and rule-of-three bound, evaluated
 - [ ] Wire the SPRT into the controller as an optional agreement gate
-- [ ] Persist transitions to SQLite; `rollout explain` and `rollout replay <transition>`
-- [ ] Expected-loss gate using the loss matrix
+- [x] Persist transitions to SQLite; `rollout transitions`, `rollout replay` and `rollout explain`
+- [x] Manual kill switch (`--kill-at`) that freezes promotions until resumed
 - [ ] LLM-backed agent and replay of anonymized historical cases
 - [ ] Weekly customer-facing report, risk register and runbook

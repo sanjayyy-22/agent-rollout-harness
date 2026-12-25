@@ -7,17 +7,17 @@ import sqlite3
 import sys
 from typing import Sequence
 
-from .agent import AgentConfig, RuleBasedAgent
-from .canary import ActionExecutor, CanaryConfig
-from .copilot import CopilotConfig, ReviewerConfig
-from .drift import DriftingAgent
+from .agent import RuleBasedAgent
+from .audit import AuditStore
+from .explain import format_explanation
 from .generator import CaseGenerator
 from .humans import SimulatedHuman
-from .models import to_jsonable
+from .models import RiskTier, to_jsonable
 from .montecarlo import (DEFAULT_SPRT, DRIFT_KINDS, detection_experiment, format_evaluation,
                          promotion_experiment)
+from .replay import replay_transition
 from .report import format_executor, format_run
-from .runner import run_rollout
+from .runspec import RunSpec
 from .scenarios import SCENARIOS, format_summary, run_scenario, summarize
 from .shadow import run_shadow
 from .storage import Store
@@ -60,6 +60,21 @@ def _build_parser() -> argparse.ArgumentParser:
                     help="let Canary/Autonomous tiers act through the executor (implies --copilot)")
     rn.add_argument("--canary-share", type=float, default=0.10,
                     help="with --canary: share of eligible cases the agent handles in Canary")
+    rn.add_argument("--kill-at", type=int, default=None,
+                    help="engage the manual kill switch after this case")
+    rn.add_argument("--db", default=None,
+                    help="save the run and its transitions here (for transitions/replay/explain)")
+
+    for name, text in (("transitions", "list the stage transitions saved for a run"),
+                       ("replay", "re-run a saved run and prove one transition reproduces"),
+                       ("explain", "explain why a tier is (not) promoted, with what is still needed")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("--db", required=True)
+        p.add_argument("--run", type=int, default=None, help="run id (default: the latest)")
+        if name == "replay":
+            p.add_argument("seq", type=int, help="transition number, as listed by `transitions`")
+        if name == "explain":
+            p.add_argument("--tier", type=int, choices=(0, 1, 2), default=None)
 
     ev = sub.add_parser("evaluate", help="Monte Carlo: gate false-promotion rates and detection delay")
     ev.add_argument("--rollouts", type=int, default=2000, help="rollouts per cell for the gate comparison")
@@ -69,6 +84,56 @@ def _build_parser() -> argparse.ArgumentParser:
     ev.add_argument("--follow-up", type=int, default=600, help="cases observed after the degradation")
     ev.add_argument("--seed", type=int, default=1)
     return parser
+
+
+def _resolve_run(store: AuditStore, requested: int | None) -> int | None:
+    run_id = requested if requested is not None else store.latest_run_id()
+    if run_id is None:
+        print("error: no runs saved in this database; use `rollout run --db ...` first", file=sys.stderr)
+    return run_id
+
+
+def _audit_commands(args) -> int:
+    with AuditStore(args.db) as store:
+        run_id = _resolve_run(store, args.run)
+        if run_id is None:
+            return 2
+        try:
+            if args.command == "transitions":
+                spec = store.run_spec(run_id)
+                print(f"run {run_id}: scenario={spec.scenario} seed={spec.seed} cases={spec.n} "
+                      f"agent={spec.agent}")
+                transitions = store.transitions(run_id)
+                if not transitions:
+                    print("  (no transitions)")
+                for t in transitions:
+                    print(f"  #{t.seq:<2} case {t.index:>5}  tier{t.tier}  {t.from_stage:<9} -> "
+                          f"{t.to_stage:<10} {t.reason}")
+                return 0
+
+            if args.command == "replay":
+                result = replay_transition(store, run_id, args.seq)
+                t = result.transition
+                print(f"run {run_id}, transition #{t.seq}: case {t.index}, tier{t.tier}, "
+                      f"{t.from_stage} -> {t.to_stage}")
+                print(f"reason: {t.reason}")
+                print("evidence at that moment:")
+                for key, value in t.snapshot.items():
+                    print(f"  {key}: {value}")
+                verdict = "YES" if result.reproduced else "NO"
+                print(f"replay: {result.detail}; same transition with the same evidence: {verdict}")
+                return 0 if result.reproduced else 1
+
+            tiers = [RiskTier(args.tier)] if args.tier is not None else list(RiskTier)
+            gates, killed = store.gates(run_id), store.killed(run_id)
+            spec = store.run_spec(run_id)
+            print(f"run {run_id} after {spec.n} cases (assuming current rates hold; estimates only)\n")
+            print("\n\n".join(format_explanation(run_id, store.final_status(run_id, int(t)), gates, killed)
+                              for t in tiers))
+            return 0
+        except KeyError as exc:
+            print(f"error: {exc.args[0]}", file=sys.stderr)
+            return 2
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -82,6 +147,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     if getattr(args, "n", None) is not None and args.n <= 0:
         print("error: --n must be positive", file=sys.stderr)
         return 2
+
+    if args.command in ("transitions", "replay", "explain"):
+        return _audit_commands(args)
 
     if args.command == "evaluate":
         if min(args.rollouts, args.horizon, args.detect_rollouts, args.follow_up) <= 0 \
@@ -114,47 +182,27 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "run":
-        if args.degrade_at < 0:
-            print("error: --degrade-at must be >= 0", file=sys.stderr)
+        spec = RunSpec(scenario=args.scenario, seed=args.seed, n=args.n, agent=args.agent,
+                       degrade_at=args.degrade_at, copilot=args.copilot,
+                       reviewer_vigilance=args.reviewer_vigilance, seed_rate=args.seed_rate,
+                       canary=args.canary, canary_share=args.canary_share, kill_at=args.kill_at)
+        try:
+            outcome = spec.execute()
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
             return 2
-        if args.agent == "degrading":
-            agent = DriftingAgent(RuleBasedAgent(),
-                                  RuleBasedAgent(AgentConfig(error_rate=0.25, seed=args.seed)),
-                                  args.degrade_at)
-            label = f"degrading (silently worse after case {args.degrade_at})"
-        else:
-            agent, label = RuleBasedAgent(), "healthy"
-        copilot = None
-        if args.copilot:
-            try:
-                copilot = CopilotConfig(seed_rate=args.seed_rate,
-                                        reviewer=ReviewerConfig(vigilance=args.reviewer_vigilance))
-            except ValueError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
-            label += (f"; co-pilot reviewer vigilance {args.reviewer_vigilance:g}, "
-                      f"{args.seed_rate:.0%} seeded drafts")
-        canary = executor = None
-        if args.canary:
-            try:
-                canary = CanaryConfig(traffic_share=args.canary_share)
-            except ValueError as exc:
-                print(f"error: {exc}", file=sys.stderr)
-                return 2
-            executor = ActionExecutor(canary.executor)
-            if copilot is None:
-                copilot = CopilotConfig()
-                label += "; co-pilot reviewer vigilance 0.95, 10% seeded drafts"
-            label += f"; canary traffic {args.canary_share:.0%}"
-        controller = run_rollout(SCENARIOS[args.scenario], args.seed, args.n, agent, copilot=copilot,
-                                 canary=canary, executor=executor)
-        print(format_run(args.scenario, args.seed, args.n, label, controller))
-        if executor is not None:
-            print("\n" + format_executor(executor))
+        print(format_run(spec.scenario, spec.seed, spec.n, outcome.label, outcome.controller))
+        if outcome.executor is not None:
+            print("\n" + format_executor(outcome.executor))
         if args.audit:
             with open(args.audit, "w", encoding="utf-8") as fh:
-                for t in controller.transitions:
+                for t in outcome.controller.transitions:
                     fh.write(json.dumps(to_jsonable(t), sort_keys=True) + "\n")
+        if args.db:
+            with AuditStore(args.db) as store:
+                run_id = store.save_run(spec, outcome.controller)
+            print(f"\nsaved as run {run_id} in {args.db}  "
+                  f"(try: rollout transitions --db {args.db}, rollout explain --db {args.db})")
         return 0
 
     records = run_scenario(args.scenario, args.seed, args.n)

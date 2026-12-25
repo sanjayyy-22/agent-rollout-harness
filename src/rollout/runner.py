@@ -19,14 +19,16 @@ def run_rollout(scenario: Scenario, seed: int, n: int, agent: Agent,
                 gates: GateConfig = GateConfig(),
                 copilot: CopilotConfig | None = None,
                 canary: CanaryConfig | None = None,
-                executor: ActionExecutor | None = None) -> StageController:
+                executor: ActionExecutor | None = None,
+                kill_at: int | None = None) -> StageController:
     """Stage-aware streaming run.
 
     Plain run: every stage is observed Shadow-style (agreement with the human only).
     `copilot`: tiers in Co-Pilot go through a simulated reviewer, with seeded bad drafts.
     `canary`: tiers in Canary or Autonomous let the agent act on a randomized share of
     eligible (low-amount) cases through the executor; the rest is the human holdback.
-    Pass your own `executor` to inspect what it executed and refused afterwards."""
+    Pass your own `executor` to inspect what it executed and refused afterwards.
+    `kill_at` engages the manual kill switch after that case."""
     generator = CaseGenerator(seed, scenario.generator)
     human = SimulatedHuman("human-1", seed, scenario.human)
     reviewer = SimulatedReviewer("reviewer-1", seed, copilot.reviewer) if copilot else None
@@ -91,4 +93,7 @@ def run_rollout(scenario: Scenario, seed: int, n: int, agent: Agent,
                 index, tier,
                 agree=proposal.decision is own.decision,
                 zero_tolerance=check.zero_tolerance))
+
+        if kill_at is not None and index == kill_at:     # operator pulls the kill switch
+            controller.kill(index)
     return controller

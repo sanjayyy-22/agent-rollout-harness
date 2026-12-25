@@ -187,7 +187,21 @@ class StageController:
         self._cost = {t: 0.0 for t in RiskTier}
         self._recent_audit = {t: deque(maxlen=gates.ca_audit_window) for t in RiskTier}
         self._clean_run = 0
+        self.killed = False
         self.transitions: list[Transition] = []
+
+    # -- operator controls --------------------------------------------------------
+    def kill(self, index: int, reason: str = "manual kill switch") -> list[Transition]:
+        """Emergency stop: every promoted tier drops to SHADOW and promotions stay frozen
+        until `resume()`. Demotion skips stages, like any safety event."""
+        self.killed = True
+        out = [self._move(index, tier, Stage.SHADOW, f"{reason} at case {index}", self._snapshot(tier))
+               for tier in RiskTier if self.stages[tier] is not Stage.SHADOW]
+        self.transitions += out
+        return out
+
+    def resume(self) -> None:
+        self.killed = False
 
     # -- feeding evidence -------------------------------------------------------
     def observe(self, obs: Observation) -> list[Transition]:
@@ -227,6 +241,8 @@ class StageController:
         stage = self.stages[tier]
         cp_n = self._cp_n[tier]
         blockers: list[str] = []
+        if self.killed:
+            blockers.append("kill switch engaged: promotions are frozen until resumed")
         if tier in g.capped_tiers:
             blockers.append("tier capped at shadow (always handled by humans)")
         elif stage is Stage.SHADOW:
