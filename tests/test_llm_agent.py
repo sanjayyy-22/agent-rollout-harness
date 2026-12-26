@@ -3,11 +3,14 @@ import json
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
+from dotenv import load_dotenv
 import pytest
 
+load_dotenv()
 from rollout.checker import Violation, check_proposal
-from rollout.llm_agent import (AnthropicCompleter, BudgetedCompleter, BudgetExceeded, CachedCompleter,
+from rollout.llm_agent import (BudgetedCompleter, BudgetExceeded, CachedCompleter, GroqCompleter,
                                LLMAgent, LLMReply, LLMSetupError, case_prompt, parse_reply)
 from rollout.models import Case, Decision, Reason
 
@@ -38,12 +41,12 @@ class Scripted:
 
 @contextlib.contextmanager
 def no_api_key():
-    saved = os.environ.pop("ANTHROPIC_API_KEY", None)
+    saved = os.environ.pop("GROQ_API_KEY", None)
     try:
         yield
     finally:
         if saved is not None:
-            os.environ["ANTHROPIC_API_KEY"] = saved
+            os.environ["GROQ_API_KEY"] = saved
 
 
 # ---- parsing ---------------------------------------------------------------------------------
@@ -118,46 +121,50 @@ def test_the_prompt_contains_the_case_fields_and_nothing_else():
 
 # ---- completers ---------------------------------------------------------------------------------
 class FakeClient:
-    def __init__(self):
-        self.calls = []
-        outer = self
+    """Shaped like groq.Groq: client.chat.completions.create(...)."""
 
-        class Messages:
-            def create(self, **kwargs):
-                outer.calls.append(kwargs)
+    def __init__(self, error=None):
+        self.calls, self.error = [], error
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
-                class Block:
-                    text = "hel"
-
-                class Block2:
-                    text = "lo"
-
-                class Usage:
-                    input_tokens, output_tokens = 1000, 200
-
-                class Msg:
-                    content, usage = [Block(), Block2()], Usage()
-
-                return Msg()
-
-        self.messages = Messages()
+    def _create(self, **kwargs):
+        self.calls.append(kwargs)
+        if self.error:
+            raise self.error
+        return SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="hello"))],
+            usage=SimpleNamespace(prompt_tokens=1000, completion_tokens=200))
 
 
-def test_anthropic_completer_builds_the_request_and_prices_the_usage():
+class StatusError(Exception):
+    def __init__(self, status_code):
+        super().__init__(f"HTTP {status_code}")
+        self.status_code = status_code
+
+
+def test_groq_completer_builds_the_request_and_prices_the_usage():
     client = FakeClient()
-    done = AnthropicCompleter("some-model", price_in_per_mtok=3.0, price_out_per_mtok=15.0, client=client)("sys", "usr")
+    done = GroqCompleter("some-model", price_in_per_mtok=3.0, price_out_per_mtok=15.0, client=client)("sys", "usr")
     sent = client.calls[0]
-    assert sent["model"] == "some-model" and sent["system"] == "sys"
-    assert sent["messages"] == [{"role": "user", "content": "usr"}] and "temperature" not in sent
+    assert sent["model"] == "some-model" and sent["max_completion_tokens"] == 1024
+    assert sent["messages"] == [{"role": "system", "content": "sys"}, {"role": "user", "content": "usr"}]
+    assert "temperature" not in sent and "reasoning_effort" not in sent
     assert done.text == "hello" and done.latency_ms >= 0
     assert abs(done.cost_usd - (1000 * 3.0 + 200 * 15.0) / 1_000_000) < 1e-12
-    AnthropicCompleter("m", temperature=0.0, client=client)("s", "u")
-    assert client.calls[1]["temperature"] == 0.0
+    GroqCompleter("openai/gpt-oss-120b", temperature=0.0, client=client)("s", "u")
+    assert client.calls[1]["temperature"] == 0.0 and client.calls[1]["reasoning_effort"] == "low"
+
+
+def test_a_rate_limit_becomes_budget_exceeded_and_other_errors_pass_through():
+    with pytest.raises(BudgetExceeded, match="resume"):
+        GroqCompleter("m", client=FakeClient(StatusError(429)))("s", "u")
+    with pytest.raises(StatusError):
+        GroqCompleter("m", client=FakeClient(StatusError(500)))("s", "u")
 
 
 def test_without_a_key_building_the_real_completer_fails_clearly():
     with no_api_key(), pytest.raises(LLMSetupError):
-        AnthropicCompleter("some-model")
+        GroqCompleter("some-model")
 
 
 def test_the_budget_stops_runaway_calls():

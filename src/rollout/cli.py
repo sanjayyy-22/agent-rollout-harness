@@ -79,7 +79,7 @@ def _build_parser() -> argparse.ArgumentParser:
         if name == "explain":
             p.add_argument("--tier", type=int, choices=(0, 1, 2), default=None)
 
-        ex = sub.add_parser("export-cases", help="write simulated history in the real-data JSONL format")
+    ex = sub.add_parser("export-cases", help="write simulated history in the real-data JSONL format")
     ex.add_argument("--out", required=True)
     ex.add_argument("--scenario", default="baseline", choices=sorted(SCENARIOS))
     ex.add_argument("--seed", type=int, default=1)
@@ -89,7 +89,7 @@ def _build_parser() -> argparse.ArgumentParser:
     bt.add_argument("--cases", required=True, help="JSONL file of historical cases")
     bt.add_argument("--agent", default="rules", choices=("rules", "llm"))
     bt.add_argument("--limit", type=int, default=None, help="only use the first N cases (try 5 first)")
-    bt.add_argument("--model", default="claude-haiku-5-5", help="with --agent llm: model id")
+    bt.add_argument("--model", default="openai/gpt-oss-120b", help="with --agent llm: model id")
     bt.add_argument("--cache", default="llm_cache.jsonl",
                     help="with --agent llm: reply cache (re-runs are free and resume); '' disables")
     bt.add_argument("--llm-max-calls", type=int, default=200,

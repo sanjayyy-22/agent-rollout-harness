@@ -5,6 +5,7 @@ import os
 import tempfile
 from pathlib import Path
 
+from dotenv import load_dotenv
 import pytest
 
 from rollout.agent import AgentConfig, RuleBasedAgent
@@ -16,6 +17,7 @@ from rollout.llm_agent import BudgetedCompleter, BudgetExceeded, LLMAgent, LLMRe
 from rollout.metrics import Rate
 from rollout.models import RiskTier
 
+load_dotenv()
 
 def history(n=500, seed=1):
     with tempfile.TemporaryDirectory() as d:
@@ -130,11 +132,11 @@ def test_cli_llm_agent_without_credentials_fails_before_spending_anything():
     with tempfile.TemporaryDirectory() as d:
         good = str(Path(d) / "good.jsonl")
         export_synthetic(good, 1, 20)
-        saved = os.environ.pop("ANTHROPIC_API_KEY", None)
+        saved = os.environ.pop("GROQ_API_KEY", None)
         try:
             code, _, err = run_cli("backtest", "--cases", good, "--agent", "llm", "--limit", "5",
                                    "--cache", str(Path(d) / "c.jsonl"))
         finally:
             if saved is not None:
-                os.environ["ANTHROPIC_API_KEY"] = saved
-        assert code == 2 and ("ANTHROPIC_API_KEY" in err or "anthropic" in err)
+                os.environ["GROQ_API_KEY"] = saved
+        assert code == 2 and ("GROQ_API_KEY" in err or "groq" in err)

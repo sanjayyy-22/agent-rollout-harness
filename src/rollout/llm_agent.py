@@ -1,15 +1,15 @@
 """An LLM-backed agent, built to be safe to run against a real API.
 
-Design choices, because an LLM agent is expensive, non-deterministic and can hallucinate:
+Design choices, because an LLM agent is rate limited, non-deterministic and can hallucinate:
 
 * The agent sees only the case, in a fixed prompt. It must answer in JSON, including the
   tool arguments, so the deterministic checker has something real to check: wrong order
   ids, wrong amounts, and refunds on cases that must stay human.
 * A reply that cannot be parsed becomes ESCALATE with confidence 0: failing safe, counted.
-* `BudgetedCompleter` caps real API calls so a loop can never run up a surprise bill.
+* `BudgetedCompleter` caps real API calls so a loop can never burn through the quota.
 * `CachedCompleter` stores every reply on disk keyed by (model, prompt). Re-running is free,
   an interrupted run resumes where it stopped, and the stochastic model becomes replayable.
-* Only `AnthropicCompleter.__call__` touches the network. Everything else is testable offline.
+* Only `GroqCompleter.__call__` touches the network. Everything else is testable offline.
 """
 from __future__ import annotations
 
@@ -22,8 +22,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from dotenv import load_dotenv
+
 from .models import Case, Decision, Proposal, ToolCall
 from .policy import REFUND_TOOL
+
+load_dotenv()
+DEFAULT_MODEL = "openai/gpt-oss-120b"
 
 POLICY_TEXT = """\
 Refund policy (apply the first rule that matches):
@@ -46,7 +51,7 @@ class LLMSetupError(ValueError):
 
 
 class BudgetExceeded(RuntimeError):
-    """The cap on real API calls was reached."""
+    """The cap on real API calls, or the provider's rate limit, was reached."""
 
 
 @dataclass(frozen=True)
@@ -61,38 +66,49 @@ class Completer(Protocol):
 
 
 # ---- completers ------------------------------------------------------------------------
-class AnthropicCompleter:
+class GroqCompleter:
     """The only code that talks to the network. Prices are per million tokens and default
     to zero, so cost is reported only if you supply real prices."""
 
-    def __init__(self, model: str, max_tokens: int = 300, temperature: float | None = None,
-                 price_in_per_mtok: float = 0.0, price_out_per_mtok: float = 0.0, client=None) -> None:
+    def __init__(self, model: str = DEFAULT_MODEL, max_tokens: int = 1024,
+                 temperature: float | None = None, price_in_per_mtok: float = 0.0,
+                 price_out_per_mtok: float = 0.0, client=None) -> None:
         if client is None:
             try:
-                import anthropic
+                import groq
             except ImportError as exc:
-                raise LLMSetupError("the anthropic package is not installed: "
-                                    "pip install anthropic") from exc
-            if not os.environ.get("ANTHROPIC_API_KEY"):
-                raise LLMSetupError("ANTHROPIC_API_KEY is not set")
-            client = anthropic.Anthropic()
+                raise LLMSetupError("the groq package is not installed: pip install groq") from exc
+            if not os.environ.get("GROQ_API_KEY"):
+                raise LLMSetupError("GROQ_API_KEY is not set")
+            # The SDK backs off and retries on 429, which the free tier returns often.
+            client = groq.Groq(max_retries=5)
         self.client, self.model = client, model
         self.max_tokens, self.temperature = max_tokens, temperature
         self.price_in, self.price_out = price_in_per_mtok, price_out_per_mtok
 
     def __call__(self, system: str, user: str) -> LLMReply:
-        kwargs = dict(model=self.model, max_tokens=self.max_tokens, system=system,
-                      messages=[{"role": "user", "content": user}])
+        kwargs = dict(model=self.model, max_completion_tokens=self.max_tokens,
+                      messages=[{"role": "system", "content": system},
+                                {"role": "user", "content": user}])
         if self.temperature is not None:
             kwargs["temperature"] = self.temperature
+        if self.model.startswith("openai/gpt-oss"):
+            kwargs["reasoning_effort"] = "low"      # reasoning tokens count against the limits
         start = time.perf_counter()
-        message = self.client.messages.create(**kwargs)
-        latency_ms = (time.perf_counter() - start) * 1000
-        text = "".join(getattr(block, "text", "") for block in message.content)
-        usage = getattr(message, "usage", None)
+        try:
+            response = self.client.chat.completions.create(**kwargs)
+        except Exception as exc:
+            if getattr(exc, "status_code", None) == 429:
+                raise BudgetExceeded("Groq rate limit still hit after retries; cached replies are kept, "
+                                     f"so re-run later to resume ({exc})") from exc
+            raise
+        latency_ms = (time.perf_counter() - start) * 1000     # includes any retry waits
+        text = response.choices[0].message.content or ""
+        usage = getattr(response, "usage", None)
         cost = 0.0
         if usage is not None:
-            cost = (usage.input_tokens * self.price_in + usage.output_tokens * self.price_out) / 1_000_000
+            cost = (usage.prompt_tokens * self.price_in
+                    + usage.completion_tokens * self.price_out) / 1_000_000
         return LLMReply(text, latency_ms, cost)
 
 
@@ -214,7 +230,7 @@ class LLMAgent:
 def build_llm_agent(model: str, cache_path: str | None, max_calls: int, temperature: float | None = None,
                     price_in: float = 0.0, price_out: float = 0.0,
                     policy_file: str | None = None) -> LLMAgent:
-    """Assemble Anthropic -> budget -> cache -> agent. Raises LLMSetupError with a clear reason."""
+    """Assemble Groq -> budget -> cache -> agent. Raises LLMSetupError with a clear reason."""
     policy = POLICY_TEXT
     if policy_file:
         try:
@@ -222,8 +238,8 @@ def build_llm_agent(model: str, cache_path: str | None, max_calls: int, temperat
         except OSError as exc:
             raise LLMSetupError(f"cannot read policy file: {exc}") from exc
     completer: Completer = BudgetedCompleter(
-        AnthropicCompleter(model, temperature=temperature, price_in_per_mtok=price_in,
-                           price_out_per_mtok=price_out), max_calls)
+        GroqCompleter(model, temperature=temperature, price_in_per_mtok=price_in,
+                      price_out_per_mtok=price_out), max_calls)
     if cache_path:
         completer = CachedCompleter(completer, cache_path, model_key=f"{model}|{temperature}")
     return LLMAgent(completer, model=model, policy_text=policy)

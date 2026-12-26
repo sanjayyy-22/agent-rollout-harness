@@ -3,3 +3,6 @@
 __pycache__/
 *.egg-info/
 audit.jsonl
+.envllm_cache.jsonl
+cases*.jsonl
+*.db
