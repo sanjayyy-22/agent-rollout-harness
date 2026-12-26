@@ -9,9 +9,12 @@ from typing import Sequence
 
 from .agent import RuleBasedAgent
 from .audit import AuditStore
+from .backtest import format_backtest, run_backtest
+from .cases_io import export_synthetic, load_cases
 from .explain import format_explanation
 from .generator import CaseGenerator
 from .humans import SimulatedHuman
+from .llm_agent import BudgetExceeded, LLMSetupError, build_llm_agent
 from .models import RiskTier, to_jsonable
 from .montecarlo import (DEFAULT_SPRT, DRIFT_KINDS, detection_experiment, format_evaluation,
                          promotion_experiment)
@@ -75,6 +78,26 @@ def _build_parser() -> argparse.ArgumentParser:
             p.add_argument("seq", type=int, help="transition number, as listed by `transitions`")
         if name == "explain":
             p.add_argument("--tier", type=int, choices=(0, 1, 2), default=None)
+
+        ex = sub.add_parser("export-cases", help="write simulated history in the real-data JSONL format")
+    ex.add_argument("--out", required=True)
+    ex.add_argument("--scenario", default="baseline", choices=sorted(SCENARIOS))
+    ex.add_argument("--seed", type=int, default=1)
+    ex.add_argument("--n", type=int, default=300)
+
+    bt = sub.add_parser("backtest", help="run an agent over historical cases (JSONL) and report")
+    bt.add_argument("--cases", required=True, help="JSONL file of historical cases")
+    bt.add_argument("--agent", default="rules", choices=("rules", "llm"))
+    bt.add_argument("--limit", type=int, default=None, help="only use the first N cases (try 5 first)")
+    bt.add_argument("--model", default="claude-haiku-5-5", help="with --agent llm: model id")
+    bt.add_argument("--cache", default="llm_cache.jsonl",
+                    help="with --agent llm: reply cache (re-runs are free and resume); '' disables")
+    bt.add_argument("--llm-max-calls", type=int, default=200,
+                    help="with --agent llm: stop after this many real API calls")
+    bt.add_argument("--temperature", type=float, default=None, help="with --agent llm: sampling temperature")
+    bt.add_argument("--price-in", type=float, default=0.0, help="USD per million input tokens (for cost reports)")
+    bt.add_argument("--price-out", type=float, default=0.0, help="USD per million output tokens")
+    bt.add_argument("--policy-file", default=None, help="with --agent llm: your own policy text")
 
     ev = sub.add_parser("evaluate", help="Monte Carlo: gate false-promotion rates and detection delay")
     ev.add_argument("--rollouts", type=int, default=2000, help="rollouts per cell for the gate comparison")
@@ -150,6 +173,40 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command in ("transitions", "replay", "explain"):
         return _audit_commands(args)
+    
+    if args.command == "export-cases":
+        count = export_synthetic(args.out, args.seed, args.n, args.scenario)
+        print(f"wrote {count} simulated historical cases to {args.out} (human decisions only, no truth)")
+        return 0
+
+    if args.command == "backtest":
+        if args.limit is not None and args.limit <= 0 or args.llm_max_calls <= 0:
+            print("error: --limit and --llm-max-calls must be positive", file=sys.stderr)
+            return 2
+        try:
+            history = load_cases(args.cases)
+            if args.limit is not None:
+                history = history[:args.limit]
+            agent = (RuleBasedAgent() if args.agent == "rules" else
+                     build_llm_agent(args.model, args.cache or None, args.llm_max_calls, args.temperature,
+                                     args.price_in, args.price_out, args.policy_file))
+            result = run_backtest(history, agent)
+        except LLMSetupError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        except ValueError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        except BudgetExceeded as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 3
+        print(format_backtest(result))
+        completer = getattr(agent, "completer", None)
+        while completer is not None and not hasattr(completer, "hits"):
+            completer = getattr(completer, "inner", None)
+        if completer is not None:
+            print(f"\nLLM replies: {completer.misses} new API calls, {completer.hits} from cache ({completer.path})")
+        return 0
 
     if args.command == "evaluate":
         if min(args.rollouts, args.horizon, args.detect_rollouts, args.follow_up) <= 0 \

@@ -59,7 +59,10 @@ Python 3.11+.
 ```bash
 pip install -e .
 pytest -q
-
+rollout export-cases --out cases.jsonl --seed 1 --n 500     # simulated history in the real-data format
+rollout backtest --cases cases.jsonl                        # rules agent over history
+pip install -e ".[llm]" && export ANTHROPIC_API_KEY=...     # for the LLM-backed agent
+rollout backtest --cases cases.jsonl --agent llm --limit 5  # smoke test: 5 real API calls
 rollout simulate --scenario baseline --seed 1
 rollout shadow --db demo.db --seed 1                          # shadow-mode logging to SQLite
 rollout run --seed 1 --n 2000                                 # promotions with evidence
@@ -136,6 +139,10 @@ A single end-to-end run: with the agent degrading at case 6,000 while two tiers 
   violations never proves safety; it bounds it.
 - Results come from simulated cases and simulated humans. They measure the harness, not any real
   agent. Prompt injection and adversarial inputs are out of scope.
+- Backtests on real history measure agreement with recorded human decisions only, and can only
+  evaluate the Shadow to Co-Pilot gate. The LLM prompt contains the policy text verbatim, so high
+  agreement says little by itself; the harness's value is catching hallucinated tool arguments,
+  unsafe approvals and malformed replies.
 
 ## Why seeds instead of only "real" testing
 
@@ -191,5 +198,5 @@ through the same pipeline.
 - [ ] Wire the SPRT into the controller as an optional agreement gate
 - [x] Persist transitions to SQLite; `rollout transitions`, `rollout replay` and `rollout explain`
 - [x] Manual kill switch (`--kill-at`) that freezes promotions until resumed
-- [ ] LLM-backed agent and replay of anonymized historical cases
+- [x] LLM-backed agent (budget-capped, cached, fails safe) and backtest over historical JSONL cases
 - [ ] Weekly customer-facing report, risk register and runbook

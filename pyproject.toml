@@ -8,6 +8,9 @@ dependencies = ["numpy>=1.26"]  # Monte Carlo evaluation; pydantic and typer arr
 [project.scripts]
 rollout = "rollout.cli:main"
 
+[project.optional-dependencies]
+llm = ["anthropic>=0.34"]  # only needed for `--agent llm`
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
