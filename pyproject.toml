@@ -3,8 +3,10 @@ name = "rollout-harness"
 version = "0.1.0"
 description = "Shadow-mode agent rollout harness: staged promotion, statistical gates, automatic rollback"
 requires-python = ">=3.11"
-dependencies = ["numpy>=1.26"]  # Monte Carlo evaluation; pydantic and typer arrive later
+dependencies = ["numpy>=1.26", "python-dotenv>=1.0"]
 
+[project.optional-dependencies]
+llm = ["groq>=0.11"]
 [project.scripts]
 rollout = "rollout.cli:main"
 

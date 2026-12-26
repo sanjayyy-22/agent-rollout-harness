@@ -5,4 +5,7 @@ Summary: Shadow-mode agent rollout harness: staged promotion, statistical gates,
 Requires-Python: >=3.11
 License-File: LICENSE
 Requires-Dist: numpy>=1.26
+Requires-Dist: python-dotenv>=1.0
+Provides-Extra: llm
+Requires-Dist: groq>=0.11; extra == "llm"
 Dynamic: license-file
