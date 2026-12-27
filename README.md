@@ -25,9 +25,9 @@ the agent proposes the same decision plus a tool call (`issue_refund`). Policy r
 and mistakes are asymmetric (wrongly approving costs money; wrongly escalating costs a little
 human time).
 
-Customer-facing documents live in [`docs/`](docs): a [problem brief](docs/01-problem-brief.md),
-[rollout plan](docs/02-rollout-plan.md), [risk register](docs/03-risk-register.md),
-[weekly report template](docs/04-weekly-report-template.md) and [runbook](docs/05-runbook.md).
+Customer-facing documents live in [`docs/`](docs): a [problem brief](src/docs/01-profile-brief.md),
+[rollout plan](src/docs/02-rollout-plan.md), [risk register](src/docs/03-risk-register.md),
+[weekly report template](src/docs/04-weekly-report-template.md) and [runbook](src/docs/05-runbook.md).
 
 ## The lifecycle
 
