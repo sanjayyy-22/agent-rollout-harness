@@ -1,0 +1,20 @@
+# Risk register
+
+How we notice each risk, what the system does by itself, and who owns the rest. "Owner" is a role.
+
+| # | Risk | How we would notice | Automatic response | Owner | Notes |
+|---|---|---|---|---|---|
+| 1 | Agent proposes or executes an out-of-policy refund (large, fraud-flagged, over the order value, wrong order) | The deterministic checker flags it; counted as a zero-tolerance event | Every promoted tier returns to Shadow at once; the executor has already refused the action | Engineering lead | Zero violations bounds the rate, it does not prove safety: 300 clean cases give an upper bound just under 1% |
+| 2 | The model silently gets worse (provider update, drift) | Agreement or audit errors fall; unsafe behaviour trips risk 1 | Statistical demotion on a clear drop; unsafe behaviour demotes within tens of cases (simulated median 36) | Engineering lead | Quality-only drift is slower (simulated median 100 cases) and mild drift may be missed |
+| 3 | Reviewers rubber-stamp drafts in Co-Pilot | Seeded known-bad drafts are approved | Promotion to Canary is blocked until the catch rate is high enough | Support operations lead | The gate is strict and can wait for more seeded drafts before clearing |
+| 4 | The gate promotes an agent that is not good enough | Weekly report shows a worse bad-outcome rate than the comparison group; audits find errors | Audit and comparison gates; demotion on audit errors | Support operations lead | In simulation a naive gate promoted a 70%-quality agent 41% of the time; the shipped gate 0 of 2,000 times. A formal sequential test is available but not yet in the controller |
+| 5 | Agreement with people is mistaken for correctness | Reviewers disagree with each other; audits disagree with agreement | Audits use a more careful reviewer in Canary | Risk/compliance | Agreement is a proxy: people make mistakes |
+| 6 | Duplicate or runaway refunds | Executor counters and refusals in the weekly report | Idempotency keys; per-window cap; maximum amount | Engineering lead | These limits do not depend on any gate |
+| 7 | Policy changes and the agent still applies the old rule | Agreement falls on the affected cases | Statistical demotion; evidence restarts when the policy changes | Support operations lead | Restart the stage evidence when policy changes |
+| 8 | Comparison group is biased | Assignment is not random | Assignment is a random draw, not based on case features | Engineering lead | Check this when connecting real traffic routing |
+| 9 | Customer data reaches a third-party model or a cache | Review of what is sent and stored | Model receives only the case fields; replies cached locally | Risk/compliance | Anonymize historical data; the reply cache stores prompts and replies; keep keys and caches out of source control |
+| 10 | Free or rate-limited model access stops mid-run | HTTP 429 errors; the run stops with a message | Capped calls; cached replies; a re-run resumes | Engineering lead | A free tier is suitable for evaluation, not production traffic |
+| 11 | Prompt injection or adversarial inputs | Not detected by this system | None | Risk/compliance | **Out of scope today.** Case fields here are fixed values; free-text fields would need their own defences |
+| 12 | Results from simulation are mistaken for real performance | The evidence is labelled simulated | None | Engineering lead | Run the backtest on your anonymized history before the first real Shadow run |
+| 13 | The kill switch cannot be reached in an emergency | A drill fails | None | Engineering lead | In the prototype it is a software control; production needs an operator control wired to real traffic |
+| 14 | An unparseable or empty model reply | Counted per run | The case goes to a person | Engineering lead | Thinking-style models need enough output budget to think and answer |
