@@ -1,3 +1,5 @@
+![tests](https://github.com/sanjayyy-22/agent-rollout-harness/actions/workflows/ci.yml/badge.svg)
+
 # Agent Rollout Harness
 
 A system that safely moves an AI agent from *watching humans* to *handling real work*:
