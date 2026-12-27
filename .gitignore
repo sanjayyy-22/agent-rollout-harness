@@ -6,3 +6,4 @@ audit.jsonl
 .envllm_cache.jsonl
 cases*.jsonl
 *.db
+.env
