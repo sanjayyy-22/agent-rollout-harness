@@ -20,6 +20,7 @@ from .montecarlo import (DEFAULT_SPRT, DRIFT_KINDS, detection_experiment, format
                          promotion_experiment)
 from .replay import replay_transition
 from .report import format_executor, format_run
+from .report_html import write_report
 from .runspec import RunSpec
 from .scenarios import SCENARIOS, format_summary, run_scenario, summarize
 from .shadow import run_shadow
@@ -70,7 +71,8 @@ def _build_parser() -> argparse.ArgumentParser:
 
     for name, text in (("transitions", "list the stage transitions saved for a run"),
                        ("replay", "re-run a saved run and prove one transition reproduces"),
-                       ("explain", "explain why a tier is (not) promoted, with what is still needed")):
+                       ("explain", "explain why a tier is (not) promoted, with what is still needed"),
+                       ("report", "write a self-contained HTML report for a saved run")):
         p = sub.add_parser(name, help=text)
         p.add_argument("--db", required=True)
         p.add_argument("--run", type=int, default=None, help="run id (default: the latest)")
@@ -78,6 +80,8 @@ def _build_parser() -> argparse.ArgumentParser:
             p.add_argument("seq", type=int, help="transition number, as listed by `transitions`")
         if name == "explain":
             p.add_argument("--tier", type=int, choices=(0, 1, 2), default=None)
+        if name == "report":
+            p.add_argument("--out",default="report.html", help="file to write")
 
     ex = sub.add_parser("export-cases", help="write simulated history in the real-data JSONL format")
     ex.add_argument("--out", required=True)
@@ -122,6 +126,10 @@ def _audit_commands(args) -> int:
         if run_id is None:
             return 2
         try:
+            if args.command == "report":
+                size = write_report(store, run_id, args.out)
+                print(f"wrote {args.out} ({size:,} bytes) for run {run_id}; open it in a browser")
+                return 0
             if args.command == "transitions":
                 spec = store.run_spec(run_id)
                 print(f"run {run_id}: scenario={spec.scenario} seed={spec.seed} cases={spec.n} "
@@ -171,7 +179,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         print("error: --n must be positive", file=sys.stderr)
         return 2
 
-    if args.command in ("transitions", "replay", "explain"):
+    if args.command in ("transitions", "replay", "explain", "report"):
         return _audit_commands(args)
     
     if args.command == "export-cases":

@@ -32,6 +32,10 @@ Weekly report: <customer> refund agent, week of <date>
 
 7. Caveats this week
    - Anything that makes the numbers less reliable (policy change, small samples, new model version)
+   
+The tool can produce this for you: `rollout report --db audit.db --out report.html` writes a
+self-contained page with the stage status, timeline, every transition with its evidence, and the
+blocked-gate explanations. Add the narrative sections (headline, decisions needed, caveats) by hand.
 ```
 
 ## Worked example (simulated data, seed 1, 8,000 cases)

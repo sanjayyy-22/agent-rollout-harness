@@ -75,7 +75,7 @@ rollout run --seed 1 --n 3000 --copilot --db audit.db       # save the run
 rollout transitions --db audit.db                           # numbered promotions and demotions
 rollout replay --db audit.db 2                              # re-run and prove transition #2 reproduces
 rollout explain --db audit.db --tier 0                      # why is this tier stuck, and what is needed?
-
+rollout report --db audit.db --out report.html              # one self-contained HTML report for a run
 rollout evaluate --seed 1                                   # Monte Carlo results (about 30 s)
 ```
 
@@ -222,4 +222,4 @@ safe and is bounded in cost.
 - [ ] A larger LLM backtest (300+ cases) added to the results above
 - [ ] Wire the SPRT into the controller as an optional agreement gate
 - [ ] Expected-loss gate using the loss matrix
-- [ ] Optional: a single-file HTML report generated from the audit database
+- [x] A single-file HTML report generated from the audit database (`rollout report`)
